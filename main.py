@@ -1,6 +1,7 @@
 import argparse
 import datetime
 import os
+os.environ["KMP_DUPLICATE_LIB_OK"]="TRUE"
 import pprint
 import sys
 from ale_py import ALEInterface
@@ -15,7 +16,7 @@ import torch
 from tianshou.utils.net.common import Net
 from atari_network import DQN
 from gymnasium.spaces import Box, Discrete, MultiBinary, MultiDiscrete
-from robotics_test import make_fetch_env
+# from robotics_test import make_fetch_env
 
 import tianshou as ts
 from tianshou.data import Collector, CollectStats    , VectorReplayBuffer
@@ -28,105 +29,17 @@ from tianshou.trainer import OffpolicyTrainer
 from tianshou.utils.space_info import SpaceInfo
 from training_functions import Reward_Estimator
 from tianshou.utils.space_info import ActionSpaceInfo
+from tianshou.utils.logger.wandb import WandbLogger
+import yaml
+
+def load_config(config_path: str):
+    with open(config_path, 'r', encoding='utf-8') as f:
+        config = yaml.safe_load(f)
+    return config
 
 
-def get_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--task", type=str, default="Pong-ram-v4")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--scale-obs", type=int, default=0)
-    parser.add_argument("--eps-test", type=float, default=0.005)
-    parser.add_argument("--eps-train", type=float, default=1.0)
-    parser.add_argument("--eps-train-final", type=float, default=0.05)
-    parser.add_argument("--buffer-size", type=int, default=30000)  
-    parser.add_argument("--lr", type=float, default=0.0001)
-    parser.add_argument("--gamma", type=float, default=0.99)
-    parser.add_argument("--n-step", type=int, default=3)
-    parser.add_argument("--target-update-freq", type=int, default=400)
-    parser.add_argument("--epoch", type=int, default=1000)
-    parser.add_argument("--step-per-epoch", type=int, default=2000)
-    parser.add_argument("--step-per-collect", type=int, default=10)
-    parser.add_argument("--update-per-step", type=float, default=0.1)
-    parser.add_argument("--batch-size", type=int, default=256)  
-    parser.add_argument("--training-num", type=int, default=10)  
-    parser.add_argument("--test-num", type=int, default=2) 
-    parser.add_argument("--logdir", type=str, default='log_test')
-    parser.add_argument("--render", type=float, default=0.0)
-    parser.add_argument(
-        "--device",
-        type=str,
-        default="cuda" if torch.cuda.is_available() else "cpu",
-    )
-    parser.add_argument("--frames-stack", type=int, default=4)
-    parser.add_argument("--resume-path", type=str, default=None)
-    parser.add_argument("--resume-id", type=str, default=None)
-    parser.add_argument(
-        "--logger",
-        type=str,
-        default="tensorboard",
-        choices=["tensorboard", "wandb"],
-    )
-    parser.add_argument("--wandb-project", type=str, default="atari.benchmark")
-    parser.add_argument(
-        "--watch",
-        default=False,
-        action="store_true",
-        help="watch the play of pre-trained policy only",
-    )
-    parser.add_argument("--save-buffer-name", type=str, default=None)
-    parser.add_argument(
-        "--icm-lr-scale",
-        type=float,
-        default=0.0,
-        help="use intrinsic curiosity module with this lr scale",
-    )
-    parser.add_argument(
-        "--icm-reward-scale",
-        type=float,
-        default=0.01,
-        help="scaling factor for intrinsic curiosity reward",
-    )
-    parser.add_argument(
-        "--icm-forward-loss-weight",
-        type=float,
-        default=0.2,
-        help="weight for the forward model loss in ICM",
-    )
-    parser.add_argument(
-        "--is_L2",
-        type=bool,
-        default=False,
-        help="weight for the forward model loss in ICM",
-    )
-    parser.add_argument(
-        "--data_augmentation",
-        type=str,
-        default="cutout",
-        help="cutout,shannon,smooth,scale,translate,flip",
-    )
-    parser.add_argument(
-        "--is_store",
-        type=bool,
-        default=False,
-        help="buffer,reward distribution",
-    )
-    parser.add_argument(
-        "--test_type",
-        type=str,
-        default="framework_test",
-        help="DA_test,framework_test",
-    )
-    parser.add_argument("--actor-lr", type=float, default=1e-5)
-    parser.add_argument("--critic-lr", type=float, default=1e-5)
-    parser.add_argument("--tau", type=float, default=0.005)
-    parser.add_argument("--alpha", type=float, default=0.05)
-    parser.add_argument("--auto-alpha", action="store_true", default=True)
-    parser.add_argument("--alpha-lr", type=float, default=3e-4)
-    parser.add_argument("--hidden-size", type=int, default=512)
-    return parser.parse_args()
-
-
-def main(args: argparse.Namespace = get_args()) -> None:
+def main(config_path: str = 'config/config.yaml') -> None:
+    args = argparse.Namespace(**load_config(config_path))
     if args.task=="FetchReach-v3":
         env, train_envs, test_envs = make_fetch_env(args.task, args.training_num, args.test_num)
         args.state_shape = {
@@ -195,7 +108,7 @@ def main(args: argparse.Namespace = get_args()) -> None:
     ).to(args.device)
 
 
-    # load a previous policy
+
     if args.resume_path:
         policy.load_state_dict(torch.load(args.resume_path, map_location=args.device))
         print("Loaded agent from: ", args.resume_path)
@@ -209,13 +122,14 @@ def main(args: argparse.Namespace = get_args()) -> None:
     test_collector = Collector[CollectStats](policy, test_envs, exploration_noise=True)
 
     # log
-    now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
-    args.algo_name = "dqn_icm" if args.icm_lr_scale > 0 else "dqn"
-    log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
-    log_path = os.path.join(args.logdir, log_name)
-
-
-    logger = TensorboardLogger(SummaryWriter(log_path),train_interval=10000,test_interval=10000,update_interval=10000,save_interval=10000)
+    if args.logger == "tensorboard":
+        now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
+        args.algo_name = "dqn_icm" if args.icm_lr_scale > 0 else "dqn"
+        log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
+        log_path = os.path.join(args.logdir, log_name)
+        logger = TensorboardLogger(SummaryWriter(log_path),train_interval=10000,test_interval=10000,update_interval=10000,save_interval=10000)
+    elif args.logger == "wandb":
+        logger = WandbLogger(args.task, str(args.seed))
 
     def save_best_fn(policy: BasePolicy) -> None:
         torch.save(policy.state_dict(), os.path.join(log_path, "policy.pth"))
@@ -294,4 +208,5 @@ def main(args: argparse.Namespace = get_args()) -> None:
 
 
 if __name__ == "__main__":
-    main(get_args())
+    # main(get_args())
+    main()

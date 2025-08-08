@@ -2,8 +2,11 @@
 import argparse
 import datetime
 import os
+os.environ["KMP_DUPLICATE_LIB_OK"]="TRUE"
 import pprint
 import sys
+from ale_py import ALEInterface
+ale = ALEInterface()
 import gymnasium as gym 
 from atari_network import DQN
 import numpy as np
@@ -158,7 +161,7 @@ def main(args: argparse.Namespace = get_args()) -> None:
     # log
     now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
     args.algo_name = "dqn_icm" if args.icm_lr_scale > 0 else "dqn"
-    log_name = os.path.join(args.task, 'framework_test', 'ICM_'+ now)
+    log_name = os.path.join(args.task, 'framework_test',str(args.seed), 'ICM_'+ now)
     log_path = os.path.join(args.logdir, log_name)
 
 

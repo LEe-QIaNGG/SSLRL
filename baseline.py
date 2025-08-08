@@ -2,6 +2,7 @@
 import argparse
 import datetime
 import os
+os.environ["KMP_DUPLICATE_LIB_OK"]="TRUE"
 import pprint
 import sys
 from ale_py import ALEInterface
