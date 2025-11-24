@@ -337,7 +337,7 @@ class Reward_Estimator:
         Q_rewards = torch.tensor([self.reward_list[i] for i in Q_max_indices[combined_mask]])
         
         # 只在Q比V大时计算MSE损失
-        mask = Q_rewards > V_rewards
+        mask = Q_rewards < V_rewards
         if mask.any():
             L2 = torch.nn.MSELoss()(V_rewards[mask].float(), Q_rewards[mask].float())
         else:

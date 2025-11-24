@@ -2,6 +2,9 @@ import argparse
 import datetime
 import os
 os.environ["KMP_DUPLICATE_LIB_OK"]="TRUE"
+os.environ["HTTP_PROXY"] = "http://127.0.0.1:7897"  # HTTP proxy
+os.environ["HTTPS_PROXY"] = "http://127.0.0.1:7897"  # HTTPS proxy
+
 import pprint
 import sys
 from ale_py import ALEInterface
@@ -33,12 +36,13 @@ from tianshou.utils.logger.wandb import WandbLogger
 import yaml
 
 def load_config(config_path: str):
+    config_path='config/'+config_path
     with open(config_path, 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
     return config
 
 
-def main(config_path: str = 'config/config.yaml') -> None:
+def main(config_path: str = 'config.yaml') -> None:
     args = argparse.Namespace(**load_config(config_path))
     if args.task=="FetchReach-v3":
         env, train_envs, test_envs = make_fetch_env(args.task, args.training_num, args.test_num)
@@ -122,16 +126,21 @@ def main(config_path: str = 'config/config.yaml') -> None:
     test_collector = Collector[CollectStats](policy, test_envs, exploration_noise=True)
 
     # log
+    
+    now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
+    args.algo_name = "dqn_icm" if args.icm_lr_scale > 0 else "dqn"
+    log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
+    log_path = os.path.join(args.logdir, log_name)
     if args.logger == "tensorboard":
-        now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
-        args.algo_name = "dqn_icm" if args.icm_lr_scale > 0 else "dqn"
-        log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
-        log_path = os.path.join(args.logdir, log_name)
         logger = TensorboardLogger(SummaryWriter(log_path),train_interval=10000,test_interval=10000,update_interval=10000,save_interval=10000)
     elif args.logger == "wandb":
-        logger = WandbLogger(args.task, str(args.seed))
+        run_name = f"{args.task}-{args.seed}-{args.run_name}"
+        logger = WandbLogger(project=args.wandb_project, name=run_name, 
+                             train_interval=args.train_interval, test_interval=args.test_interval, 
+                             update_interval=args.update_interval, save_interval=args.save_interval)
 
     def save_best_fn(policy: BasePolicy) -> None:
+        os.makedirs(log_path, exist_ok=True)
         torch.save(policy.state_dict(), os.path.join(log_path, "policy.pth"))
 
     # def stop_fn(mean_rewards: float) -> bool:
@@ -208,5 +217,6 @@ def main(config_path: str = 'config/config.yaml') -> None:
 
 
 if __name__ == "__main__":
-    # main(get_args())
-    main()
+    args = argparse.ArgumentParser()
+    args.add_argument("--config", type=str, default='config/config.yaml')
+    main(args.parse_args().config)

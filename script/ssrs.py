@@ -182,3 +182,19 @@ class ICMOffPolicyWrapper(OffPolicyWrapperAlgorithm[TPolicy], _ICMMixin):
         original_stats: TrainingStats,
     ) -> ICMTrainingStats:
         return self._icm_update(batch, original_stats)
+
+class SSRSOffPolicyWrapper(OffPolicyWrapperAlgorithm[TPolicy], _SSRSMixin):
+    pass
+
+class _SSRSMixin:
+    pass
+
+class SSRSTrainingStats(TrainingStatsWrapper):
+    def __init__(
+        self,
+        wrapped_stats: TrainingStats,
+        *,
+        ssr_loss: float,
+    ) -> None:
+        self.ssr_loss = ssr_loss
+        super().__init__(wrapped_stats)
