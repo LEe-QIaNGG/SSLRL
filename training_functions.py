@@ -268,9 +268,6 @@ class Reward_Estimator:
         #     update_num_file = os.path.join(update_num_path, f"update_num.npy")
         #     np.save(update_num_file, self.update_num)
 
-            
-
-
         
     def update(self, batch, buffer, alpha, iter):
         update_flag = False
@@ -295,8 +292,6 @@ class Reward_Estimator:
         if iter>0.6*self.num_iter and self.is_L2==False:
             self.is_L2=True
 
-
-        
         
     def get_QVconfidence(self, input_data, is_L2):
         # 分离输入数据
@@ -336,7 +331,7 @@ class Reward_Estimator:
         V_rewards = torch.tensor([self.reward_list[i] for i in V_max_indices[combined_mask]])
         Q_rewards = torch.tensor([self.reward_list[i] for i in Q_max_indices[combined_mask]])
         
-        # 只在Q比V大时计算MSE损失
+        # 只在Q比V小时计算MSE损失
         mask = Q_rewards < V_rewards
         if mask.any():
             L2 = torch.nn.MSELoss()(V_rewards[mask].float(), Q_rewards[mask].float())

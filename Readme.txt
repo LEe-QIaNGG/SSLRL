@@ -5,7 +5,7 @@ python main.py进行训练
 tensorboard --logdir="log/Hero-ram-v4/DA_test/" --port 6006
 tensorboard --logdir="log/Seaquest-ram-v4/framework_test/" --port 6006
 
-tensorboard --logdir='log/Seaquest-ram-v4/framework_test/42' --port 6006
+tensorboard --logdir='log\Seaquest-ram-v4\framework_test\0\baseline_normal_250527-110602' --port 6006
 
 conda activate tianshou_env
 tmux kill-session -t

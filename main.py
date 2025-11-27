@@ -10,29 +10,33 @@ import sys
 from ale_py import ALEInterface
 ale = ALEInterface()
 import gymnasium as gym 
-from tianshou.utils.net.discrete import Actor, Critic
+from tianshou.utils.net.discrete import DiscreteActor, DiscreteCritic
 from tianshou.exploration import GaussianNoise
 # import gymnasium_robotics
 
 import numpy as np
 import torch
 from tianshou.utils.net.common import Net
-from atari_network import DQN
 from gymnasium.spaces import Box, Discrete, MultiBinary, MultiDiscrete
 # from robotics_test import make_fetch_env
 
 import tianshou as ts
-from tianshou.data import Collector, CollectStats    , VectorReplayBuffer
+from tianshou.data import Collector, CollectStats
+from script.ssrs import CustomVectorReplayBuffer,SSRSOffPolicyWrapper
 from tianshou.highlevel.logger import LoggerFactoryDefault
 from tianshou.utils.logger.tensorboard import TensorboardLogger
 from torch.utils.tensorboard import SummaryWriter
-from Policy import DQNPolicy,CusSACPolicy
-from tianshou.policy.base import BasePolicy
-from tianshou.trainer import OffpolicyTrainer
+from tianshou.algorithm import DiscreteSAC
+from tianshou.algorithm.modelfree.sac import AutoAlpha
+from tianshou.algorithm.modelfree.discrete_sac import DiscreteSACPolicy
+from tianshou.algorithm.algorithm_base import Algorithm
+from tianshou.trainer import OffPolicyTrainer
+from tianshou.trainer import OffPolicyTrainerParams
 from tianshou.utils.space_info import SpaceInfo
-from training_functions import Reward_Estimator
+from script.estimator import Reward_Estimator
 from tianshou.utils.space_info import ActionSpaceInfo
 from tianshou.utils.logger.wandb import WandbLogger
+from tianshou.algorithm.optim import AdamOptimizerFactory
 import yaml
 
 def load_config(config_path: str):
@@ -68,47 +72,58 @@ def main(config_path: str = 'config.yaml') -> None:
     # seed
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-    space_info = SpaceInfo.from_env(env)
-    state_shape = space_info.observation_info.obs_shape
-    action_shape = space_info.action_info.action_shape
-    net = Net(state_shape=state_shape, action_shape=action_shape, hidden_sizes=[128, 128, 128],device=args.device)
+
+    preprocess_net = Net(
+        state_shape=args.state_shape,
+        action_shape=args.action_shape,
+        hidden_sizes=[128, 128, 128],
+    )
     reward_estimator=Reward_Estimator(args)
     # define policy
-    net = DQN(
-        *args.state_shape,
-        args.action_shape,
-        device=args.device,
-        features_only=True,
-        output_dim_added_layer=args.hidden_size,
+    actor = DiscreteActor(
+        preprocess_net=preprocess_net,
+        action_shape=args.action_shape,
+        softmax_output=False,
     )
-    actor = Actor(net, args.action_shape, device=args.device, softmax_output=False)
-    actor_optim = torch.optim.Adam(actor.parameters(), lr=args.actor_lr)
-    critic1 = Critic(net, last_size=args.action_shape, device=args.device)
-    critic1_optim = torch.optim.Adam(critic1.parameters(), lr=args.critic_lr)
-    critic2 = Critic(net, last_size=args.action_shape, device=args.device)
-    critic2_optim = torch.optim.Adam(critic2.parameters(), lr=args.critic_lr)
+    actor_optim = AdamOptimizerFactory(lr=args.actor_lr)
+    critic1 = DiscreteCritic(
+        preprocess_net=preprocess_net,
+        last_size=args.action_shape,
+    )
+    critic1_optim = AdamOptimizerFactory(lr=args.critic_lr)
+    critic2 = DiscreteCritic(
+        preprocess_net=preprocess_net,
+        last_size=args.action_shape,
+    )
+    critic2_optim = AdamOptimizerFactory(lr=args.critic_lr)
 
-    # define policy
     if args.auto_alpha:
         target_entropy = 0.98 * np.log(np.prod(args.action_shape))
-        log_alpha = torch.zeros(1, requires_grad=True, device=args.device)
-        alpha_optim = torch.optim.Adam([log_alpha], lr=args.alpha_lr)
-        args.alpha = (target_entropy, log_alpha, alpha_optim)
+        log_alpha = 0.0
+        alpha_optim = AdamOptimizerFactory(lr=args.alpha_lr)
+        args.alpha = AutoAlpha(target_entropy, log_alpha, alpha_optim)
 
-    policy = CusSACPolicy(
-        actor=actor,
-        actor_optim=actor_optim,
-        critic=critic1,
-        critic_optim=critic1_optim,
-        critic2=critic2,
-        critic2_optim=critic2_optim,
-        action_space=env.action_space,
-        tau=args.tau,
-        gamma=args.gamma,
-        alpha=args.alpha,
-        estimation_step=args.n_step,
-        reward_estimator=reward_estimator,
-        args=args,
+    backbone_policy = DiscreteSACPolicy(
+            actor=actor,
+            action_space=env.action_space,
+        )
+    backbone_algorithm = DiscreteSAC(
+            policy=backbone_policy,
+            policy_optim=actor_optim,
+            critic=critic1,
+            critic_optim=critic1_optim,
+            critic2=critic2,
+            critic2_optim=critic2_optim,
+            tau=args.tau,
+            gamma=args.gamma,
+            alpha=args.alpha,
+            n_step_return_horizon=args.n_step,
+        ).to(args.device)
+    algorithm = SSRSOffPolicyWrapper(
+        wrapped_algorithm=backbone_algorithm,
+        model=reward_estimator,
+        reward_scale=args.reward_scale,
+        is_L2=args.is_L2,
     ).to(args.device)
 
 
@@ -117,13 +132,13 @@ def main(config_path: str = 'config.yaml') -> None:
         policy.load_state_dict(torch.load(args.resume_path, map_location=args.device))
         print("Loaded agent from: ", args.resume_path)
 
-    buffer = VectorReplayBuffer(
+    buffer = CustomVectorReplayBuffer(
         args.buffer_size,
         buffer_num=args.training_num,
     )
     # collector
-    train_collector = Collector[CollectStats](policy, train_envs, buffer, exploration_noise=True)
-    test_collector = Collector[CollectStats](policy, test_envs, exploration_noise=True)
+    train_collector = Collector[CollectStats](algorithm, train_envs, buffer, exploration_noise=True)
+    test_collector = Collector[CollectStats](algorithm, test_envs, exploration_noise=True)
 
     # log
     
@@ -132,19 +147,23 @@ def main(config_path: str = 'config.yaml') -> None:
     log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
     log_path = os.path.join(args.logdir, log_name)
     if args.logger == "tensorboard":
-        logger = TensorboardLogger(SummaryWriter(log_path),train_interval=10000,test_interval=10000,update_interval=10000,save_interval=10000)
+        logger = TensorboardLogger(SummaryWriter(log_path),train_interval=args.train_interval,test_interval=args.test_interval,update_interval=args.update_interval,save_interval=args.save_interval)
     elif args.logger == "wandb":
         run_name = f"{args.task}-{args.seed}-{args.run_name}"
         logger = WandbLogger(project=args.wandb_project, name=run_name, 
                              train_interval=args.train_interval, test_interval=args.test_interval, 
-                             update_interval=args.update_interval, save_interval=args.save_interval)
+                             update_interval=args.update_interval, save_interval=args.save_interval,\
+                                config=args)
+        logger.load(SummaryWriter(log_path))
 
-    def save_best_fn(policy: BasePolicy) -> None:
+    def save_best_fn(policy: Algorithm) -> None:
         os.makedirs(log_path, exist_ok=True)
         torch.save(policy.state_dict(), os.path.join(log_path, "policy.pth"))
 
-    # def stop_fn(mean_rewards: float) -> bool:
-    #     pass
+    def stop_fn(mean_rewards: float) -> bool:
+        if env.spec.reward_threshold:
+            return mean_rewards >= env.spec.reward_threshold
+        return False
 
     # def train_fn(epoch: int, env_step: int) -> None:
     #     # nature DQN setting, linear decay in the first 1M steps
@@ -167,7 +186,7 @@ def main(config_path: str = 'config.yaml') -> None:
         test_envs.seed(args.seed)
         if args.save_buffer_name:
             print(f"Generate buffer with size {args.buffer_size}")
-            buffer = VectorReplayBuffer(
+            buffer = CustomVectorReplayBuffer(
                 args.buffer_size,
                 buffer_num=len(test_envs),
                 ignore_obs_next=True,
@@ -191,26 +210,27 @@ def main(config_path: str = 'config.yaml') -> None:
 
 
     # trainer
-    result = OffpolicyTrainer(
-        policy=policy,
-        train_collector=train_collector,
-        test_collector=test_collector,
-        max_epoch=args.epoch,
-        step_per_epoch=args.step_per_epoch,
-        step_per_collect=args.step_per_collect,
-        episode_per_test=args.test_num,
-        batch_size=args.batch_size,
-        # train_fn=train_fn,
-        # test_fn=test_fn,
-        # stop_fn=stop_fn,
-        save_best_fn=save_best_fn,
-        logger=logger,
-        verbose=False,
-        update_per_step=args.update_per_step,
-        test_in_train=False,
-        resume_from_log=args.resume_id is not None,
-        # save_checkpoint_fn=save_checkpoint_fn,
-    ).run()
+    result = algorithm.run_training(
+        OffPolicyTrainerParams(
+            train_collector=train_collector,
+            test_collector=test_collector,
+            max_epochs=args.epoch,
+            epoch_num_steps=args.step_per_epoch,
+            collection_step_num_env_steps=args.step_per_collect,
+            test_step_num_episodes=args.test_num,
+            batch_size=args.batch_size,
+            # train_fn=train_fn,
+            # test_fn=test_fn,
+            stop_fn=stop_fn,
+            save_best_fn=save_best_fn,
+            logger=logger,
+            verbose=True,
+            update_step_num_gradient_steps_per_sample=args.update_per_step,
+            test_in_train=True,
+            resume_from_log=args.resume_id is not None,
+            # save_checkpoint_fn=save_checkpoint_fn,
+        )
+    )
 
     pprint.pprint(result)
     watch()
