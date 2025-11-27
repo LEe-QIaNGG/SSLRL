@@ -6,31 +6,6 @@ from data_augmentation import (
     shannon_augment, cutout_augment, gaussian_noise_augment,
     flip_augment, scale_augment, translate_augment, smooth_augment
 )
-class ConvFeatureNet(nn.Module):
-    """简化版 Atari 卷积特征提取网络，输出扁平特征."""
-
-    def __init__(self, state_shape: tuple[int, int, int]):
-        super().__init__()
-        c, h, w = state_shape
-        self.encoder = nn.Sequential(
-            nn.Conv2d(c, 32, kernel_size=8, stride=4),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(32, 64, kernel_size=4, stride=2),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(64, 64, kernel_size=3, stride=1),
-            nn.ReLU(inplace=True),
-        )
-        with torch.no_grad():
-            dummy = torch.zeros(1, c, h, w)
-            out = self.encoder(dummy)
-            self.output_dim = int(np.prod(out.shape[1:]))
-
-    def forward(self, obs: torch.Tensor) -> torch.Tensor:
-        if obs.dim() == 3:
-            obs = obs.unsqueeze(0)
-        obs = obs.float() / 255.0
-        feats = self.encoder(obs)
-        return feats.view(feats.size(0), -1)
 
 
 class Reward_Estimator:
@@ -39,22 +14,12 @@ class Reward_Estimator:
         '''
         self.device=args.device
         self.data_augmentation=args.data_augmentation
-        self.feature_net: nn.Module | None = None
-        self.state_shape: tuple[int, int, int] | None = None
-        self.type = "Atari" if flat_state_shape is None else "Robotics"
-
-        if flat_state_shape is not None:
-            self.obs_dim = flat_state_shape
+        if flat_state_shape is None:
+            self.obs_dim = args.state_shape[0]
+            self.type="Atari"
         else:
-            state_shape = args.state_shape
-            if isinstance(state_shape, tuple) and len(state_shape) == 3:
-                self.feature_net = ConvFeatureNet(state_shape).to(self.device)
-                self.state_shape = tuple(int(dim) for dim in state_shape)
-                self.obs_dim = self.feature_net.output_dim
-            else:
-                # 默认视作已扁平化的向量
-                self.obs_dim = int(np.prod(state_shape)) if isinstance(state_shape, tuple) else int(state_shape)
-
+            self.obs_dim=flat_state_shape
+            self.type="Robotics"
         self.act_dim = act_dim
         self.num_reward = 9
         if network_type == 'ResNet':
@@ -63,10 +28,7 @@ class Reward_Estimator:
         elif network_type == 'FCNet':
             self.Qnet = FCNet(self.obs_dim+self.act_dim, self.num_reward).to(args.device)
             self.Vnet = FCNet(self.obs_dim, self.num_reward).to(args.device)
-        q_params = list(self.Qnet.parameters())
-        if self.feature_net is not None:
-            q_params += list(self.feature_net.parameters())
-        self.optim_Q= torch.optim.Adam(q_params, lr=1e-3)
+        self.optim_Q= torch.optim.Adam(self.Qnet.parameters(), lr=1e-3)
         self.optim_V= torch.optim.Adam(self.Vnet.parameters(), lr=1e-3)
         self.reward_list = [0] * self.num_reward
         self.true_reward=[0]
@@ -233,29 +195,6 @@ class Reward_Estimator:
         tensor = torch.tensor(obs, device=self.device) if not isinstance(obs, torch.Tensor) else obs.to(self.device)
         if tensor.dim() == 1:
             tensor = tensor.unsqueeze(0)
-        if self.feature_net is not None:
-            tensor = tensor.float()
-            if tensor.dim() == 2 and self.state_shape is not None:
-                c, h, w = self.state_shape
-                expected = c * h * w
-                actual = tensor.shape[1]
-                if actual != expected:
-                    # 尝试根据实际长度推断方形尺寸
-                    inferred_hw = int(np.sqrt(actual / c))
-                    if inferred_hw * inferred_hw * c == actual:
-                        tensor = tensor.view(tensor.size(0), c, inferred_hw, inferred_hw)
-                    else:
-                        # 回退到直接视作平铺向量
-                        return tensor
-                else:
-                    tensor = tensor.view(tensor.size(0), c, h, w)
-            elif tensor.dim() == 3 and self.state_shape is not None:
-                # 缺少 batch 维，直接补齐
-                tensor = tensor.unsqueeze(0)
-                tensor = tensor.view(tensor.size(0), *self.state_shape)
-            elif tensor.dim() > 4:
-                tensor = tensor.view(tensor.size(0), *self.state_shape)
-            return self.feature_net(tensor)
         tensor = tensor.float()
         if tensor.dim() > 2:
             tensor = tensor.view(tensor.size(0), -1)
