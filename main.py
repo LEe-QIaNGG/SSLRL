@@ -54,7 +54,8 @@ from script.ssrs import (
     CustomPrioritizedVectorReplayBuffer,
     SSRSOffPolicyWrapper,
 )
-from network import RainbowRamNet
+from tianshou.utils.space_info import SpaceInfo
+from network import RainbowRamNet,C51Net
 import yaml
 
 def load_config(config_path: str):
@@ -64,7 +65,7 @@ def load_config(config_path: str):
     return config
 
 
-def main(config_path: str = 'config.yaml') -> None:
+def main(config_path: str = 'c51.yaml') -> None:
     args = argparse.Namespace(**load_config(config_path))
     if args.task=="FetchReach-v3":
         from robotics_test import make_fetch_env
@@ -99,7 +100,8 @@ def main(config_path: str = 'config.yaml') -> None:
         noisy_std=args.noisy_std,
         is_dueling=not args.no_dueling,
         is_noisy=not args.no_noisy,
-    ).to(args.device)
+        device=args.device,
+    )
 
     # define policy and algorithm
     policy = C51Policy(
@@ -110,9 +112,9 @@ def main(config_path: str = 'config.yaml') -> None:
         v_max=args.v_max,
         eps_training=args.eps_train,
         eps_inference=args.eps_test,
-    )
+    )   
     optim = AdamOptimizerFactory(lr=args.lr)
-    algorithm: C51 = RainbowDQN(
+    algorithm: C51 = C51(
         policy=policy,
         optim=optim,
         gamma=args.gamma,
@@ -136,16 +138,12 @@ def main(config_path: str = 'config.yaml') -> None:
         buffer = CustomVectorReplayBuffer(
             args.buffer_size,
             buffer_num=len(train_envs),
-            ignore_obs_next=True,
-            save_only_last_obs=True,
             stack_num=args.frames_stack,
         )
     else:
         buffer = CustomPrioritizedVectorReplayBuffer(
             args.buffer_size,
             buffer_num=len(train_envs),
-            ignore_obs_next=True,
-            save_only_last_obs=True,
             alpha=args.alpha,
             beta=args.beta,
             weight_norm=not args.no_weight_norm,
@@ -158,10 +156,10 @@ def main(config_path: str = 'config.yaml') -> None:
     
     now = datetime.datetime.now().strftime("%y%m%d-%H%M%S")
     if args.reward_scale > 0:
-        args.algo_name = "rainbow_ssrs"
+        args.algo_name = "c51_ssrs"
         log_name = os.path.join(args.task, args.test_type,str(args.seed),args.data_augmentation+' L2 '+str(args.is_L2)+now)
     else:
-        args.algo_name = "rainbow"
+        args.algo_name = "c51"
         log_name = os.path.join(args.task, args.algo_name,str(args.seed),now)
     log_path = os.path.join(args.logdir, log_name)
     if args.logger == "tensorboard":
@@ -169,8 +167,8 @@ def main(config_path: str = 'config.yaml') -> None:
     elif args.logger == "wandb":
         run_name = f"{args.task}-{args.seed}-{now}"
         logger = WandbLogger(project=args.wandb_project, name=run_name, 
-                             train_interval=args.train_interval, test_interval=args.test_interval, 
-                             update_interval=args.update_interval, save_interval=args.save_interval,\
+                            #  train_interval=args.train_interval, test_interval=args.test_interval, 
+                            #  update_interval=args.update_interval, save_interval=args.save_interval,\
                                 config=args)
         logger.load(SummaryWriter(log_path))
 
@@ -244,8 +242,9 @@ def main(config_path: str = 'config.yaml') -> None:
             train_collector=train_collector,
             test_collector=test_collector,
             max_epochs=args.epoch,
-            epoch_num_steps=args.step_per_epoch,
-            collection_step_num_env_steps=args.step_per_collect,
+            epoch_num_steps=args.epoch_num_steps,
+            collection_step_num_episodes=args.collection_step_num_episodes,
+            collection_step_num_env_steps=None,
             test_step_num_episodes=args.num_test_envs,
             batch_size=args.batch_size,
             train_fn=train_fn,
@@ -261,10 +260,10 @@ def main(config_path: str = 'config.yaml') -> None:
     )
 
     pprint.pprint(result)
-    watch()
+    # watch()
 
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("--config", type=str, default='config/config.yaml')
+    args.add_argument("--config", type=str, default='11.28.yaml')
     main(args.parse_args().config)
