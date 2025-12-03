@@ -165,7 +165,7 @@ def main(config_path: str = 'c51.yaml') -> None:
     if args.logger == "tensorboard":
         logger = TensorboardLogger(SummaryWriter(log_path),train_interval=args.train_interval,test_interval=args.test_interval,update_interval=args.update_interval,save_interval=args.save_interval)
     elif args.logger == "wandb":
-        run_name = f"{args.task}-{args.seed}-{now}"
+        run_name = f"{args.task}-{args.seed}--{args.run_name}-{now}"
         logger = WandbLogger(project=args.wandb_project, name=run_name, 
                             #  train_interval=args.train_interval, test_interval=args.test_interval, 
                             #  update_interval=args.update_interval, save_interval=args.save_interval,\

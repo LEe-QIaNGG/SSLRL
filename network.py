@@ -308,7 +308,7 @@ class RainbowRamNet(nn.Module):
         noisy_std: float = 0.5,
         is_dueling: bool = True,
         is_noisy: bool = True,
-        hidden_sizes: Sequence[int] = (512, 512),
+        hidden_sizes: Sequence[int] = (256, 256),
         device: str | int | torch.device = "cpu",
     ) -> None:
         super().__init__()
@@ -330,7 +330,7 @@ class RainbowRamNet(nn.Module):
             last_dim = hidden
         self.backbone = nn.Sequential(*layers) if layers else nn.Identity()
 
-        head_hidden = 512
+        head_hidden = 256
         self.q_head = nn.Sequential(
             linear_layer(last_dim, head_hidden),
             nn.ReLU(inplace=True),

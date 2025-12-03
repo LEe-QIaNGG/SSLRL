@@ -76,7 +76,7 @@ class Reward_Estimator:
         confidence_scores, _ = self.get_QVconfidence(obs, act, obs_next, is_L2=False)
         max_confidence, max_indices = torch.max(confidence_scores, dim=1)
         predicted_reward = torch.tensor(
-            [self.reward_list[i] if conf > self.threshold else 0 for i, conf in zip(max_indices, max_confidence)],
+            [self.reward_list[i] for i in max_indices.cpu().numpy()],
             device=self.device,
             dtype=torch.float32,
         )
@@ -91,8 +91,6 @@ class Reward_Estimator:
             return torch.tensor(0.0, device=self.device)
 
         # 构建 input_data
-        obs_tensor = self._prepare_obs_tensor(obs)
-        obs_next_tensor = self._prepare_obs_tensor(obs_next)
         obs_tensor = self._prepare_obs_tensor(obs)
         obs_next_tensor = self._prepare_obs_tensor(obs_next)
         act_tensor = torch.tensor(act, device=self.device) if not isinstance(act, torch.Tensor) else act.to(self.device)
@@ -133,8 +131,19 @@ class Reward_Estimator:
             obs_zero_strong, act_zero_strong, obs_next_zero_strong, is_L2=False
         )
 
-        # 计算交叉熵损失
-        loss_zero = torch.nn.CrossEntropyLoss()(confidence_scores_strong, confidence_scores_weak.argmax(dim=1))
+        # 计算 weak 的最大置信度和索引
+        max_confidence_weak, max_indices_weak = torch.max(confidence_scores_weak, dim=1)
+        # 创建 mask，筛选出置信度大于阈值的样本
+        mask = max_confidence_weak > self.threshold
+        
+        # 只对满足条件的样本计算交叉熵损失
+        if mask.any():
+            loss_zero = torch.nn.CrossEntropyLoss()(
+                confidence_scores_strong[mask], 
+                max_indices_weak[mask]
+            )
+        else:
+            loss_zero = torch.tensor(0.0, device=self.device)
 
         return loss_zero
     

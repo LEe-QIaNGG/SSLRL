@@ -132,7 +132,7 @@ class _SSRSMixin:
             dtype=np.float32,
         )
         batch.policy = Batch(orig_rew=np.copy(batch.rew), loss_QV=loss_qv_vector)
-        batch.rew += to_numpy(new_rew * self.reward_scale)
+        batch.rew = to_numpy(new_rew * self.reward_scale)
 
     @staticmethod
     def _ssrs_postprocess_batch(batch: BatchProtocol) -> None:
