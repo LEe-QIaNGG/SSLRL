@@ -120,24 +120,26 @@ class _SSRSMixin:
         预处理 batch，计算新的 reward
         注意：obs 格式转换已在 CustomVectorReplayBuffer 中完成，这里直接使用数组格式
         """
-
-        confidence_scores, loss_QV = self.model.get_QVconfidence(
-            batch.obs, batch.act, batch.obs_next, is_L2=self.is_L2
-        )
-        new_rew = self.model.forward(confidence_scores)
-        batch_size = len(batch.rew)
-        loss_qv_vector = np.full(
-            shape=(batch_size,),
-            fill_value=float(loss_QV.detach().item() if torch.is_tensor(loss_QV) else loss_QV),
-            dtype=np.float32,
-        )
-        batch.policy = Batch(orig_rew=np.copy(batch.rew), loss_QV=loss_qv_vector)
-        batch.rew = to_numpy(new_rew * self.reward_scale)
+        if self.model.start_shaping:
+            confidence_scores, loss_QV = self.model.get_QVconfidence(
+                batch.obs, batch.act, batch.obs_next, is_L2=self.is_L2
+            )
+            new_rew = self.model.forward(confidence_scores)
+            mask_nonzero = batch.rew != 0
+            new_rew[mask_nonzero]=0
+            batch_size = len(batch.rew)
+            loss_qv_vector = np.full(
+                shape=(batch_size,),
+                fill_value=float(loss_QV.detach().item() if torch.is_tensor(loss_QV) else loss_QV),
+                dtype=np.float32,
+            )
+            batch.policy = Batch(orig_rew=np.copy(batch.rew), loss_QV=loss_qv_vector)
+            batch.rew += to_numpy(new_rew * self.reward_scale)
 
     @staticmethod
     def _ssrs_postprocess_batch(batch: BatchProtocol) -> None:
-        # restore original reward
-        batch.rew = batch.policy.orig_rew
+        if hasattr(batch, 'policy') and hasattr(batch.policy, 'orig_rew'):
+            batch.rew = batch.policy.orig_rew
 
     def _ssrs_update(
         self,
@@ -148,41 +150,48 @@ class _SSRSMixin:
         更新 SSRS 网络和 true reward list
         参考 training_functions.py 中的 update 方法
         """
-        original_rew = torch.tensor(batch.policy.orig_rew)
-        self.model.update_true_reward(original_rew)
+        if not self.model.start_shaping:
+            self.model.update_true_reward(batch.rew)
+            return SSRSTrainingStats(
+                original_stats,
+                L_r_loss=0,
+                L_s_loss=0,
+                L_QV_loss=0,
+            )
 
-        obs = batch.obs
-        obs_next = batch.obs_next
-        act = batch.act
+        else:
+            obs = batch.obs
+            obs_next = batch.obs_next
+            act = batch.act
+            original_rew = batch.policy.orig_rew
+            mask_nonzero = original_rew != 0
+            mask_zero = ~mask_nonzero
 
-        mask_nonzero = original_rew != 0
-        mask_zero = ~mask_nonzero
+            loss_nonzero = self.model.compute_nonzero_loss(
+                obs[mask_nonzero], act[mask_nonzero], obs_next[mask_nonzero], original_rew[mask_nonzero]
+            )
+            loss_zero = self.model.compute_zero_loss(obs[mask_zero], act[mask_zero], obs_next[mask_zero])
 
-        loss_nonzero = self.model.compute_nonzero_loss(
-            obs[mask_nonzero], act[mask_nonzero], obs_next[mask_nonzero], original_rew[mask_nonzero]
-        )
-        loss_zero = self.model.compute_zero_loss(obs[mask_zero], act[mask_zero], obs_next[mask_zero])
+            alpha = 0.5
+            loss_qv_tensor = torch.as_tensor(
+                batch.policy.loss_QV, device=self.model.device, dtype=torch.float32
+            )
+            loss_qv_value = loss_qv_tensor.mean()
+            total_loss = (1 - alpha) * loss_nonzero + alpha * loss_zero + loss_qv_value
 
-        alpha = 0.5
-        loss_qv_tensor = torch.as_tensor(
-            batch.policy.loss_QV, device=self.model.device, dtype=torch.float32
-        )
-        loss_qv_value = loss_qv_tensor.mean()
-        total_loss = (1 - alpha) * loss_nonzero + alpha * loss_zero + loss_qv_value
+            if total_loss.requires_grad and total_loss.detach().item() > 0:
+                self.model.optim_Q.zero_grad()
+                self.model.optim_V.zero_grad()
+                total_loss.backward()
+                self.model.optim_Q.step()
+                self.model.optim_V.step()
 
-        if total_loss.requires_grad and total_loss.detach().item() > 0:
-            self.model.optim_Q.zero_grad()
-            self.model.optim_V.zero_grad()
-            total_loss.backward()
-            self.model.optim_Q.step()
-            self.model.optim_V.step()
-
-        return SSRSTrainingStats(
-            original_stats,
-            L_r_loss=loss_nonzero.item() if torch.is_tensor(loss_nonzero) else float(loss_nonzero),
-            L_s_loss=loss_zero.item() if torch.is_tensor(loss_zero) else float(loss_zero),
-            L_QV_loss=loss_qv_value.item(),
-        )
+            return SSRSTrainingStats(
+                original_stats,
+                L_r_loss=loss_nonzero.item() if torch.is_tensor(loss_nonzero) else float(loss_nonzero),
+                L_s_loss=loss_zero.item() if torch.is_tensor(loss_zero) else float(loss_zero),
+                L_QV_loss=loss_qv_value.item(),
+            )
 
 class SSRSOffPolicyWrapper(OffPolicyWrapperAlgorithm[TPolicy], _SSRSMixin):
     def __init__(

@@ -21,7 +21,7 @@ class Reward_Estimator:
             self.obs_dim=flat_state_shape
             self.type="Robotics"
         self.act_dim = act_dim
-        self.num_reward = 9
+        self.num_reward = 5
         if network_type == 'ResNet':
             self.Qnet = ResNet(self.obs_dim+self.act_dim, self.num_reward).to(args.device)
             self.Vnet = ResNet(self.obs_dim, self.num_reward ).to(args.device)
@@ -31,8 +31,9 @@ class Reward_Estimator:
         self.optim_Q= torch.optim.Adam(self.Qnet.parameters(), lr=1e-3)
         self.optim_V= torch.optim.Adam(self.Vnet.parameters(), lr=1e-3)
         self.reward_list = [0] * self.num_reward
-        self.true_reward=[0]
-        self.threshold=0.85
+        self.true_reward = []  # 初始化为空列表
+        self.start_shaping=False
+        self.threshold=0.9
     
     def update_true_reward(self, reward):
         """
@@ -40,29 +41,40 @@ class Reward_Estimator:
         参考 training_functions.py 中的实现
         """
         if self.type=="Atari":
-            non_zero_rewards = reward[reward != 0]
-            if len(non_zero_rewards) == 0 or len(self.true_reward) >= self.num_reward:
+            # 如果已经达到目标长度，直接返回
+            if len(self.true_reward) >= self.num_reward:
                 return
-            update_flag=False
-            for r in non_zero_rewards:
-                if r.item() not in self.true_reward:
-                    self.true_reward.append(r.item())
-                    update_flag=True
             
-            if update_flag:
-                if len(self.true_reward) > 0:
-                    x = np.arange(len(self.true_reward))
-                    y = np.array(self.true_reward)
-                    f = np.interp(np.linspace(0, len(self.true_reward) - 1, self.num_reward), x, y)
+            # 获取 reward 中的 unique 非零值
+            non_zero_rewards = reward[reward != 0]
+            if len(non_zero_rewards) == 0:
+                return
+            
+            # 获取 unique 的非零 reward 值
+            unique_nonzero = list(set([r.item() for r in non_zero_rewards]))
+            
+            # 当 true_reward 长度小于 num_reward 时，添加新的 unique 非零值
+            if len(self.true_reward) < self.num_reward:
+                update_flag = False
+                for r_val in unique_nonzero:
+                    if r_val not in self.true_reward:
+                        self.true_reward.append(r_val)
+                        update_flag = True
+                        # 如果达到目标长度，跳出循环
+                        if len(self.true_reward) >= self.num_reward:
+                            break
+                
+                # 当 true_reward 长度等于 num_reward 时，设置 start_shaping 并更新 reward_list
+                if len(self.true_reward) == self.num_reward:
+                    self.start_shaping = True
                     self.true_reward = sorted(self.true_reward)
-                    f = np.sort(f)
-                    self.reward_list = f.tolist()
-                print('\nreward list:', self.reward_list)
-                print('\ntrue reward:', self.true_reward)
+                    self.reward_list = self.true_reward.copy()
+                    print('\nreward list:', self.reward_list)
         else:
-            if len(self.true_reward)==1:
+            if len(self.true_reward)==0:
                 self.true_reward=[0,-1]
                 self.reward_list=list(np.linspace(-1,1,self.num_reward))
+                self.start_shaping=True
                 print('\nreward list:', self.reward_list)
                 print('\ntrue reward:', self.true_reward)
     
