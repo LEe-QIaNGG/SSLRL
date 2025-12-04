@@ -21,7 +21,7 @@ class Reward_Estimator:
             self.obs_dim=flat_state_shape
             self.type="Robotics"
         self.act_dim = act_dim
-        self.num_reward = 5
+        self.num_reward = 3
         if network_type == 'ResNet':
             self.Qnet = ResNet(self.obs_dim+self.act_dim, self.num_reward).to(args.device)
             self.Vnet = ResNet(self.obs_dim, self.num_reward ).to(args.device)
@@ -42,7 +42,7 @@ class Reward_Estimator:
         """
         if self.type=="Atari":
             # 如果已经达到目标长度，直接返回
-            if len(self.true_reward) >= self.num_reward:
+            if len(self.true_reward) >= self.num_reward-1:
                 return
             
             # 获取 reward 中的 unique 非零值
@@ -54,21 +54,22 @@ class Reward_Estimator:
             unique_nonzero = list(set([r.item() for r in non_zero_rewards]))
             
             # 当 true_reward 长度小于 num_reward 时，添加新的 unique 非零值
-            if len(self.true_reward) < self.num_reward:
+            if len(self.true_reward) < self.num_reward-1:
                 update_flag = False
                 for r_val in unique_nonzero:
                     if r_val not in self.true_reward:
                         self.true_reward.append(r_val)
+                        print('\ntrue reward:', self.true_reward)
                         update_flag = True
                         # 如果达到目标长度，跳出循环
-                        if len(self.true_reward) >= self.num_reward:
+                        if len(self.true_reward) >= self.num_reward-1:
                             break
                 
                 # 当 true_reward 长度等于 num_reward 时，设置 start_shaping 并更新 reward_list
-                if len(self.true_reward) == self.num_reward:
+                if len(self.true_reward) == self.num_reward-1:
                     self.start_shaping = True
-                    self.true_reward = sorted(self.true_reward)
-                    self.reward_list = self.true_reward.copy()
+                    reward_with_zero = sorted(self.true_reward + [0])
+                    self.reward_list = reward_with_zero[: self.num_reward]
                     print('\nreward list:', self.reward_list)
         else:
             if len(self.true_reward)==0:
