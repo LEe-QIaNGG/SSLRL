@@ -94,9 +94,7 @@ If you want to test running with multiple seeds then install GNU Parallel:
 To run a single model of the LunarLander with the UDRL implementation call:
 
 ```
-python trainer.py --implementation UDRL --gamename lunarlander \                                                  
---exp_name debug \
---num_workers 1 --seed 25
+python ./RCP/trainer.py --implementation UDRL --gamename Seaquest-v4 --exp_name debug --num_workers 1 --seed 25
 ```
 
 Implementations are `UDRL` (Upside Down RL), `RCP-R` and `RCP-A` (Reward Conditioned Policies with Rewards and Advantages, respectively). For RCP the default is with exponential weighting rewards rather than advantages.

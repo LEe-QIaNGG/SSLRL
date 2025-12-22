@@ -14,7 +14,7 @@ from torch.distributions import Normal, Categorical
 from models import UpsdModel, UpsdBehavior
 from envs import get_env_params
 import random 
-from gymnasium.wrappers.monitoring.video_recorder import VideoRecorder
+# from gymnasium.wrappers.monitoring.video_recorder import VideoRecorder
 
 
 class WeightedNormal:
@@ -87,13 +87,15 @@ class Agent:
         """ Called every time a new rollout occurs. Creates a new environment and 
         sets a new random seed for it."""
         self.render_mode = render_mode
-        self.env = gym.make(self.env_params['env_name'])
-        self.env.reset()
+        import ale_py
+
+        gym.register_envs(ale_py)
+        self.env = gym.make(self.env_params['env_name'],obs_type='ram')
         #if not seed: 
         #seed = np.random.randint(0,1e9,1)[0]
 
-        self.env.seed(int(seed))
-        self.env.action_space.np_random.seed(int(seed))
+        # New gymnasium API: use reset(seed=seed) instead of seed()
+        self.env.reset(seed=int(seed))
         if render_mode: 
             self.env.render(mode='rgb_array')
 
@@ -126,7 +128,8 @@ class Agent:
                 dimension corresponding to time. 
         """
 
-        obs = self.env.reset()
+        # New gymnasium API: reset() returns (observation, info) tuple
+        obs, info = self.env.reset()
         if self.env_params['give_raw_pixels']:
             obs = self.env.render(mode='rgb_array')
             #self.env.viewer.window.dispatch_events()
@@ -214,7 +217,9 @@ class Agent:
             # using action repeats
             action_rep_rewards = 0
             for _ in range(self.num_action_repeats):
-                next_obs, reward, done, _ = self.env.step(action)
+                # New gymnasium API: step() returns (observation, reward, terminated, truncated, info)
+                next_obs, reward, terminated, truncated, _ = self.env.step(action)
+                done = terminated or truncated  # Either termination condition means episode is done
                 action_rep_rewards += reward
                 # ensures the done indicator is not missed during the action repeats.
                 if done: hit_done = True
@@ -357,18 +362,19 @@ class Agent:
             for i in range(num_episodes):
                 if record_path and i < self.hparams['record_n_rollouts_per_epoch']:
                     # record the first n rollouts of this epoch. 
-                    recorder = VideoRecorder(self.env, path=record_path+'/rollout_'+str(i)+'.mp4')
+                    # recorder = VideoRecorder(self.env, path=record_path+'/rollout_'+str(i)+'.mp4')
+                    recorder = None
                 else: 
                     recorder=None
 
                 # for every second rollout. reset the rand seed if using antithetic. 
                 if antithetic and i%2==1:
                     # uses the previous rand_seed
-                    self.env.seed(int(rand_env_seed))
+                    self.env.reset(seed=int(rand_env_seed))
                     rand_env_seed = np.random.randint(0,1e9,1)[0]
                 else: 
                     rand_env_seed = np.random.randint(0,1e9,1)[0]
-                    self.env.seed(int(rand_env_seed))
+                    self.env.reset(seed=int(rand_env_seed))
 
                 if self.return_events: 
                     rew, to_desire, time, data_dict = self.rollout(render=render_mode, greedy=greedy, recorder=recorder)

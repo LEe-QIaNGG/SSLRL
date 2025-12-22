@@ -24,7 +24,7 @@ pip install pytorch-lightning -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/home/yangyangjun/.mujoco/mujoco210/bin
 
-python ./RCP/trainer.py --implementation RCP --gamename MontezumaRevenge-ram-v4 --exp_name debug --num_workers 1 --seed 25
+python ./RCP/trainer.py --implementation RCP --gamename Seaquest-v4 --exp_name debug --num_workers 1 --seed 25
 ./main.py --debug
 echo $RAY_RESULTS_DIR
 export RAY_RESULTS_DIR="~/pytorch-ddpg/ray_results"

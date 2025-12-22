@@ -26,17 +26,17 @@ import random
 from pytorch_lightning import Trainer
 from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.callbacks import Callback, ModelCheckpoint
-from ray import tune
-from ray.tune import CLIReporter
-from ray.tune.schedulers import ASHAScheduler, PopulationBasedTraining
+# from ray import tune
+# from ray.tune import CLIReporter
+# from ray.tune.schedulers import ASHAScheduler, PopulationBasedTraining
 
-class TuneReportCallback(Callback):
-    def on_epoch_end(self, trainer, pl_module):
-        tune.report(
-            loss=trainer.callback_metrics["policy_loss"],
-            mean_reward=pl_module.mean_reward_rollouts,
-            mean_reward_20_epochs = sum(pl_module.mean_reward_over_20_epochs[-20:])/20,
-            epoch=trainer.current_epoch)
+# class TuneReportCallback(Callback):
+#     def on_epoch_end(self, trainer, pl_module):
+#         tune.report(
+#             loss=trainer.callback_metrics["policy_loss"],
+#             mean_reward=pl_module.mean_reward_rollouts,
+#             mean_reward_20_epochs = sum(pl_module.mean_reward_over_20_epochs[-20:])/20,
+#             epoch=trainer.current_epoch)
 
 def main(args):
 
@@ -49,7 +49,7 @@ def main(args):
         recording_epoch_interval=-1
 
     # Constants
-    epochs = 2000  
+    epochs = 1000  
 
     if args.implementation == "UDRL":
 
@@ -81,7 +81,13 @@ def main(args):
 
             use_exp_weight_losses = args.no_expo_weighting,
             beta_reward_weighting = 1.0, # value in the RCP weighting equation. 
-            max_loss_weighting = 20 # max exponential weighting to a given loss
+            max_loss_weighting = 20, # max exponential weighting to a given loss
+            
+            # Default values for RCP (will be overridden by RCP-R or RCP-A)
+            desire_discounted_rew_to_go = True,
+            desire_advantage = False,
+            use_lambda_td = False,
+            td_lambda = 0.95,
         )
         
         if args.implementation == "RCP-R":
@@ -183,8 +189,8 @@ def main(args):
         run_name = str(np.random.randint(0,1000,1)[0])
         logger=False 
         every_checkpoint_callback = False 
-        callback_list = [TuneReportCallback()]
-        config['seed'] = tune.grid_search([25,26,27,28,29])
+        # callback_list = [TuneReportCallback()]
+        # config['seed'] = tune.grid_search([25,26,27,28,29])
     else: 
         # Init save filenames 
         base_game_dir = join(args.logdir, args.gamename)
@@ -269,48 +275,53 @@ def main(args):
             model.eval_agent()
 
         else: 
+            # Enable GPU if available
+            gpus = 0
             trainer = Trainer(deterministic=True, logger=logger,
                 default_root_dir=game_dir, max_epochs=epochs, profiler=False,
                 checkpoint_callback = every_checkpoint_callback,
                 callbacks=callback_list, 
                 gradient_clip_val=config['grad_clip_val'], 
-                progress_bar_refresh_rate=0
+                progress_bar_refresh_rate=100,  # Show progress bar, refresh every 10 steps
+                gpus=gpus
             )
             trainer.fit(model)
 
-    # Ray Tune settings: 
-    scheduler = ASHAScheduler(
-        time_attr='epoch',
-        # trailing 20 epochs of mean reward obtained by rollouts (trailing to reduce noise)
-        metric="mean_reward_20_epochs",
-        mode="max",
-        max_t=epochs, # max amount of time. 
-        grace_period=1000, # time to run before killing low performing jobs
-        reduction_factor=4)
+    run_lightning(config)
 
-    reporter = CLIReporter(
-        metric_columns=["loss", "mean_reward_20_epochs", "epoch"],
-        )
+    # # Ray Tune settings: 
+    # scheduler = ASHAScheduler(
+    #     time_attr='epoch',
+    #     # trailing 20 epochs of mean reward obtained by rollouts (trailing to reduce noise)
+    #     metric="mean_reward_20_epochs",
+    #     mode="max",
+    #     max_t=epochs, # max amount of time. 
+    #     grace_period=1000, # time to run before killing low performing jobs
+    #     reduction_factor=4)
 
-    num_samples = 1
-    if args.use_tune:
-        tune.run(
-            run_lightning,
-            name=run_name,
-            resources_per_trial={"cpu": 1},
-            config=config,
-            num_samples=num_samples,
-            scheduler=scheduler,
-            progress_reporter=reporter,
-            verbose=1,
-            fail_fast=False )
+    # reporter = CLIReporter(
+    #     metric_columns=["loss", "mean_reward_20_epochs", "epoch"],
+    #     )
 
-    else: 
-        run_lightning(config)
+    # num_samples = 1
+    # if args.use_tune:
+    #     tune.run(
+    #         run_lightning,
+    #         name=run_name,
+    #         resources_per_trial={"cpu": 1},
+    #         config=config,
+    #         num_samples=num_samples,
+    #         scheduler=scheduler,
+    #         progress_reporter=reporter,
+    #         verbose=1,
+    #         fail_fast=False )
+
+    # else: 
+    #     run_lightning(config)
         
 if __name__ =='__main__':
     parser = argparse.ArgumentParser("Training Script")
-    parser.add_argument('--implementation', type=str, default='UDRL',
+    parser.add_argument('--implementation', type=str, default='RCP',
                         help="Whether or not want the RCP-R, RCP-A or UDRL Implementation.")
     parser.add_argument('--no_expo_weighting', action='store_false',
                         help="If using RCP-A or RCP-R, whether or not to use the exponential weighting in the loss. On by default. ")
@@ -318,9 +329,9 @@ if __name__ =='__main__':
     parser.add_argument('--no_checkpoint', action='store_true',
                         help="Use this flag if don't want to save model checkpoints.")
     
-    parser.add_argument('--logdir', type=str, default='exp_dir',
+    parser.add_argument('--logdir', type=str, default='log',
                         help="Where things are logged and models are loaded from.")
-    parser.add_argument('--gamename', type=str, default='lunarlander',
+    parser.add_argument('--gamename', type=str, default='Seaquest-v4',
                         help="What Gym environment to train in.")
     parser.add_argument('--exp_name', type=str, default='debug',
                         help="Name of the experiment.")                

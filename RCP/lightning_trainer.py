@@ -76,7 +76,9 @@ class LightningTemplate(pl.LightningModule):
 
         # start filling up the buffer.
         if self.hparams['eval_agent'] is None: 
+            print(f"Initializing buffer: collecting {self.hparams['num_rand_action_rollouts']} random rollouts...")
             output = self.collect_rollouts(num_episodes=self.hparams['num_rand_action_rollouts']) 
+            print("Buffer initialization complete. Starting training...")
             self.add_rollouts_to_buffer(output)
     
     def eval_agent(self):
@@ -205,9 +207,11 @@ class LightningTemplate(pl.LightningModule):
 
     def on_epoch_end(self):
         # create new rollouts using stochastic actions. 
+        print(f"Epoch {self.current_epoch} ended. Collecting new rollouts...")
         output = self.collect_rollouts(num_episodes=self.hparams['training_rollouts_per_worker'])
         # process the data/add to the buffer.
         self.add_rollouts_to_buffer(output)
+        print(f"Epoch {self.current_epoch} complete. Starting next epoch...")
 
         # evaluate the agents where greedy actions are taken. 
         if self.current_epoch % self.hparams['eval_every']==0 and self.logger:

@@ -104,9 +104,9 @@ def get_env_params(gamename):
             'IMAGE_RESIZE_DIM': 64,
             'IMAGE_DEFAULT_SIZE': 96,
         }
-    elif gamename=='MontezumaRevenge-ram-v4':
+    elif gamename=='Seaquest-v4':
         env_params = {
-            'env_name': 'MontezumaRevenge-ram-v4',
+            'env_name': 'Seaquest-v4',
             'sparse': True,  # Montezuma's Revenge 本身就是稀疏奖励环境
             'continuous_actions': False,
             'desired_reward': 400,  # 第一个房间完成的奖励
